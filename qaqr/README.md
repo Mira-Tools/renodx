@@ -1,3 +1,9 @@
+# HDR components
+
+`qaqr/build.cjs` packages two add-ons of this tree: `endfield-hdr` and `wuwa-hdr`.
+`build({ component })` or `node qaqr/build.cjs <component>...` picks one; without a
+name it is Endfield's. The Wuthering Waves package holds no ReShade.
+
 # Endfield HDR component
 
 Mira builds the existing `endfield` addon and ReShade with full addon support from

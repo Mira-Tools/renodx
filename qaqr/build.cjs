@@ -3,7 +3,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-const workspace = path.resolve(root, '../..');
+// Each package takes one add-on out of the RenoDX tree. Only Endfield's brings its own ReShade: Wuthering Waves
+// shares the one the manager installs for wwmi-dx12.
+const PACKAGES = {
+  'endfield-hdr': { target: 'endfield', title: 'Endfield HDR', backend: 'd3d11', reshade: true },
+  'wuwa-hdr': { target: 'wutheringwaves', title: 'Wuthering Waves HDR', backend: 'd3d12', reshade: false }
+};
 function run(file, args, options = {}) {
   const result = spawnSync(file, args, { cwd: root, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...options });
   if (result.error || result.status) throw Error(result.error?.message || [result.stdout, result.stderr].filter(Boolean).join('\n').slice(-12000) || `${path.basename(file)} failed (${result.status})`);
@@ -15,7 +20,9 @@ function tool(name, candidates = []) {
   if (!found) throw Error('Required build tool is missing: ' + name);
   return found;
 }
-function build({ output = path.join(workspace, 'local-components/endfield-hdr'), work = path.join(workspace, 'build/endfield-hdr') } = {}) {
+function build({ component = 'endfield-hdr', workspace = path.resolve(root, '../..'), output = path.join(workspace, 'local-components', component), work = path.join(workspace, 'build', component) } = {}) {
+  const { target, title, backend, reshade: ownReshade } = PACKAGES[component] || {};
+  if (!target) throw Error('Unknown RenoDX component: ' + component);
   const cache = path.join(workspace, '.cache/endfield-hdr');
   const cmakeCache = path.join(cache, 'cmake');
   const cmakeDirectory = fs.existsSync(cmakeCache) && fs.readdirSync(cmakeCache).find(name => name.startsWith('cmake-'));
@@ -60,19 +67,22 @@ function build({ output = path.join(workspace, 'local-components/endfield-hdr'),
   if (fs.existsSync(path.join(reshade, 'res/version.h'))) fs.unlinkSync(path.join(reshade, 'res/version.h'));
   run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(reshade, 'tools/update_version.ps1'), path.join(reshade, 'res/version.h')], { cwd: reshade, env });
   const buildDirectory = path.join(work, 'renodx');
-  run(cmake, ['-S', root, '-B', buildDirectory, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_MAKE_PROGRAM=' + ninja, '-DCMAKE_SYSTEM_VERSION=' + kit, '-DRENODX_ADDON_FILTER=endfield', '-DFXC_BIN=' + path.join(kitRoot, kit, 'x64/fxc.exe'), '-DDXC_BIN=' + dxc, '-DSLANGC_BIN=' + slang], { env, stdio: 'inherit' });
-  run(cmake, ['--build', buildDirectory, '--target', 'endfield', '--parallel', '4'], { env, stdio: 'inherit' });
+  run(cmake, ['-S', root, '-B', buildDirectory, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_MAKE_PROGRAM=' + ninja, '-DCMAKE_SYSTEM_VERSION=' + kit, '-DRENODX_ADDON_FILTER=' + target, '-DFXC_BIN=' + path.join(kitRoot, kit, 'x64/fxc.exe'), '-DDXC_BIN=' + dxc, '-DSLANGC_BIN=' + slang], { env, stdio: 'inherit' });
+  run(cmake, ['--build', buildDirectory, '--target', target, '--parallel', '4'], { env, stdio: 'inherit' });
   const reshadeBuild = path.join(work, 'reshade');
-  run(cmake, ['-S', reshade, '-B', reshadeBuild, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_MAKE_PROGRAM=' + ninja, '-DRESHADE_FXC_EXECUTABLE=' + path.join(kitRoot, kit, 'x64/fxc.exe')], { env, stdio: 'inherit' });
-  run(cmake, ['--build', reshadeBuild, '--target', 'ReShade', '--parallel', '4'], { env, stdio: 'inherit' });
+  if (ownReshade) run(cmake, ['-S', reshade, '-B', reshadeBuild, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_MAKE_PROGRAM=' + ninja, '-DRESHADE_FXC_EXECUTABLE=' + path.join(kitRoot, kit, 'x64/fxc.exe')], { env, stdio: 'inherit' });
+  if (ownReshade) run(cmake, ['--build', reshadeBuild, '--target', 'ReShade', '--parallel', '4'], { env, stdio: 'inherit' });
   fs.mkdirSync(output, { recursive: true });
   const entries = {
-    'renodx-endfield.addon64': path.join(buildDirectory, 'renodx-endfield.addon64'),
-    'dxgi.dll': path.join(reshadeBuild, 'ReShade64.dll'),
+    [`renodx-${target}.addon64`]: path.join(buildDirectory, `renodx-${target}.addon64`),
+    ...(ownReshade && { 'dxgi.dll': path.join(reshadeBuild, 'ReShade64.dll') }),
     'licenses/RenoDX.txt': path.join(root, 'LICENSE'),
     'licenses/ReShade.txt': path.join(reshade, 'LICENSE.md')
   };
-  for (const directory of ['external/Detours', 'external/frozen', 'external/gtl', 'external/json', 'external/minhook', 'external/reshade/deps/imgui', 'external/reshade/deps/minhook', 'external/reshade/deps/stb', 'external/reshade/deps/glad', 'external/reshade/deps/utfcpp', 'external/reshade/deps/spirv', 'external/reshade/deps/vma', 'external/reshade/deps/fpng', 'external/reshade/deps/d3d12', 'external/reshade/deps/openxr', 'external/reshade/deps/openvr', 'external/reshade/deps/jxl_simple_lossless']) {
+  // What the add-on itself is built from, then what only ReShade links.
+  const libraries = ['external/Detours', 'external/frozen', 'external/gtl', 'external/json', 'external/minhook', 'external/reshade/deps/imgui'];
+  if (ownReshade) libraries.push('external/reshade/deps/minhook', 'external/reshade/deps/stb', 'external/reshade/deps/glad', 'external/reshade/deps/utfcpp', 'external/reshade/deps/spirv', 'external/reshade/deps/vma', 'external/reshade/deps/fpng', 'external/reshade/deps/d3d12', 'external/reshade/deps/openxr', 'external/reshade/deps/openvr', 'external/reshade/deps/jxl_simple_lossless');
+  for (const directory of libraries) {
     for (const name of fs.readdirSync(path.join(root, directory))) if (/^(?:license|copying|copyright)(?:[._-].*)?$/i.test(name) && fs.statSync(path.join(root, directory, name)).isFile()) entries['licenses/' + directory.replaceAll('/', '_') + '-' + name] = path.join(root, directory, name);
   }
   const files = {};
@@ -90,10 +100,10 @@ function build({ output = path.join(workspace, 'local-components/endfield-hdr'),
   const base = run('git', ['merge-base', 'HEAD', upstream]);
   const version = '0.1.0.' + run('git', ['rev-list', '--count', '--no-merges', '--author=qaq-revival-publisher', '--author=mira-publisher', base + '..HEAD']);
   const reshadeVersion = /VERSION_STRING_PRODUCT "([^"]+)"/.exec(fs.readFileSync(path.join(reshade, 'res/version.h'), 'utf8'))?.[1];
-  const manifest = { source: 'https://github.com/Mira-Tools/renodx', sourceCommit, version, backend: 'd3d11', reshade: { source: 'https://github.com/Mira-Tools/reshade', sourceCommit: run('git', ['rev-parse', 'HEAD'], { cwd: reshade }), version: reshadeVersion }, files };
+  const manifest = { source: 'https://github.com/Mira-Tools/renodx', sourceCommit, version, backend, reshade: { source: 'https://github.com/Mira-Tools/reshade', sourceCommit: run('git', ['rev-parse', 'HEAD'], { cwd: reshade }), version: reshadeVersion }, files };
   fs.writeFileSync(path.join(output, 'component.json'), JSON.stringify(manifest, null, 2) + '\n');
-  console.log('Built Endfield HDR ' + version + ' (' + sourceCommit.slice(0, 12) + ')');
+  console.log('Built ' + title + ' ' + version + ' (' + sourceCommit.slice(0, 12) + ')');
   return manifest;
 }
-if (require.main === module) build();
+if (require.main === module) for (const component of process.argv.length > 2 ? process.argv.slice(2) : ['endfield-hdr']) build({ component });
 module.exports = { build };
