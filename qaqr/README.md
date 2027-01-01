@@ -2,7 +2,8 @@
 
 `qaqr/build.cjs` packages two add-ons of this tree: `endfield-hdr` and `wuwa-hdr`.
 `build({ component })` or `node qaqr/build.cjs <component>...` picks one; without a
-name it is Endfield's. The Wuthering Waves package holds no ReShade.
+name it is Endfield's. The Wuthering Waves package is described in
+[docs/wuwa-hdr.md](docs/wuwa-hdr.md) and holds no ReShade.
 
 # Endfield HDR component
 

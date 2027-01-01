@@ -23,6 +23,7 @@
 #include "../../utils/swapchain.hpp"
 #include "../../utils/random.hpp"
 #include "../../utils/render.hpp"
+#include "../../../qaqr/wuwa/recognise.hpp"
 #include "./shared.h"
 
 namespace {
@@ -1326,6 +1327,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
   switch (fdw_reason) {
     case DLL_PROCESS_ATTACH:
       if (!reshade::register_addon(h_module)) return FALSE;
+      if (!mira::wuwa::Attach(h_module, custom_shaders, &shader_injection.tone_map_type)) return TRUE;
 
       // Temporal random seed (per-frame) for temporal dither/grain
       renodx::utils::random::binds.push_back(&shader_injection.custom_random);
@@ -1360,6 +1362,8 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
         renodx::mods::swapchain::expected_constant_buffer_index = 13;
         renodx::mods::swapchain::expected_constant_buffer_space = 50;
 
+        // Every replacement is a DirectX 12 shader, so the swap chain of any other device is left as the game made it.
+        renodx::mods::swapchain::ignored_device_apis = {reshade::api::device_api::d3d9, reshade::api::device_api::d3d10, reshade::api::device_api::d3d11, reshade::api::device_api::opengl, reshade::api::device_api::vulkan};
         renodx::mods::swapchain::use_resource_cloning = true;
         renodx::mods::swapchain::swap_chain_proxy_shaders = {
             {
@@ -1404,6 +1408,10 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
 
       break;
     case DLL_PROCESS_DETACH:
+      if (mira::wuwa::Detach()) {
+        reshade::unregister_addon(h_module);
+        return TRUE;
+      }
       renodx::utils::random::Use(fdw_reason);
       renodx::utils::shader::Use(fdw_reason);
       renodx::utils::swapchain::Use(fdw_reason);

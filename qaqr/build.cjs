@@ -68,6 +68,11 @@ function build({ component = 'endfield-hdr', workspace = path.resolve(root, '../
   run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(reshade, 'tools/update_version.ps1'), path.join(reshade, 'res/version.h')], { cwd: reshade, env });
   const buildDirectory = path.join(work, 'renodx');
   run(cmake, ['-S', root, '-B', buildDirectory, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_MAKE_PROGRAM=' + ninja, '-DCMAKE_SYSTEM_VERSION=' + kit, '-DRENODX_ADDON_FILTER=' + target, '-DFXC_BIN=' + path.join(kitRoot, kit, 'x64/fxc.exe'), '-DDXC_BIN=' + dxc, '-DSLANGC_BIN=' + slang], { env, stdio: 'inherit' });
+  // The add-on compiles without it, as its authors wrote it.
+  if (component === 'wuwa-hdr') {
+    const shapes = path.join(buildDirectory, target + '.include/embed/shapes.h'), text = require('./wuwa/shapes.cjs').header(path.join(root, 'src/games', target));
+    if (!fs.existsSync(shapes) || fs.readFileSync(shapes, 'utf8') !== text) fs.writeFileSync(shapes, text);
+  }
   run(cmake, ['--build', buildDirectory, '--target', target, '--parallel', '4'], { env, stdio: 'inherit' });
   const reshadeBuild = path.join(work, 'reshade');
   if (ownReshade) run(cmake, ['-S', reshade, '-B', reshadeBuild, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_MAKE_PROGRAM=' + ninja, '-DRESHADE_FXC_EXECUTABLE=' + path.join(kitRoot, kit, 'x64/fxc.exe')], { env, stdio: 'inherit' });
