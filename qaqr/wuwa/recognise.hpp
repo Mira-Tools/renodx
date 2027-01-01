@@ -19,10 +19,12 @@
 #include <mutex>
 #include <string>
 #include <unordered_set>
+#include <utility>
 
 #include <include/reshade.hpp>
 
 #include "../../src/mods/shader.hpp"
+#include "../../src/mods/swapchain.hpp"
 #include "../../src/utils/hash.hpp"
 
 namespace mira::wuwa {
@@ -44,7 +46,7 @@ struct Session {
   float* tone_map_type = nullptr;
   std::string game;
   std::filesystem::path folder;  // for unknown shaders, when asked to save them
-  bool attached = false, active = false, save = false;
+  bool attached = false, active = false, save = false, companion = false, last = false;
   std::atomic<State> state = State::WATCHING;
   std::atomic_bool settled = false;  // watching has its answer
   std::atomic_bool table = false, output = false;  // seen as pipelines
@@ -171,9 +173,29 @@ inline void OnInitDevice(reshade::api::device* device) {
   if (device->get_api() != reshade::api::device_api::d3d12) Log(reshade::log::level::info, "only the DirectX 12 shaders of the game are known. The picture stays as it is.");
 }
 
+// In compatibility mode RenoDX takes the finished back buffer as its source, so that other add-ons can draw on it
+// when a frame is presented: wwmi-dx12 puts the mods' own menus there, in the game's colors. On DirectX 12 the game's
+// targets have all been sent to a copy of that buffer, and nothing would be in it. So the copy goes there first.
+inline void PutInPlace(reshade::api::command_queue* queue, reshade::api::swapchain* swapchain) {
+  if (!renodx::mods::swapchain::UsingSwapchainCompatibilityMode()) return;
+  const auto screen = swapchain->get_current_back_buffer();
+  reshade::api::resource frame = {0u};
+  renodx::utils::resource::GetResourceInfo(screen, [&](const auto& info) { frame = info.clone; });
+  if (frame.handle == 0u) return;
+  using reshade::api::resource_usage;
+  auto* const list = queue->get_immediate_command_list();
+  list->barrier(frame, resource_usage::general, resource_usage::copy_source);
+  list->barrier(screen, resource_usage::present, resource_usage::copy_dest);
+  list->copy_resource(frame, screen);
+  list->barrier(screen, resource_usage::copy_dest, resource_usage::present);
+  list->barrier(frame, resource_usage::copy_source, resource_usage::general);
+  queue->flush_immediate_command_list();
+}
+
 // The table is made for the replaced final passes only. While the game draws another one, or a table and none that is
 // known, both go by the game's own tone mapping. If that is all it ever draws, the next start leaves it alone.
-inline void OnPresent(reshade::api::command_queue*, reshade::api::swapchain*, const reshade::api::rect*, const reshade::api::rect*, uint32_t, const reshade::api::rect*) {
+inline void OnPresent(reshade::api::command_queue* queue, reshade::api::swapchain* swapchain, const reshade::api::rect*, const reshade::api::rect*, uint32_t, const reshade::api::rect*) {
+  PutInPlace(queue, swapchain);
   const uint32_t drawn = session.drawn.exchange(0);
   if (drawn == 0) {  // a loading screen, or a present of its own that frame generation made
     if (session.vanilla) *session.tone_map_type = 0.f;
@@ -195,6 +217,19 @@ inline void OnPresent(reshade::api::command_queue*, reshade::api::swapchain*, co
   if (session.trusted || session.state == State::BLOCKED || ++session.lost < GIVE_UP) return;
   Remember(State::BLOCKED);
   Log(reshade::log::level::error, "no known final pass was drawn. The next start of the game leaves the picture alone.");
+}
+
+// It asks for its events when the device is made, later than this add-on, and would come after the conversion to HDR.
+// So RenoDX asks again once the swap chain exists, and is then the last.
+inline void OnInitSwapchain(reshade::api::swapchain*, bool) {
+  if (std::exchange(session.last, true)) return;
+  reshade::unregister_event<reshade::addon_event::present>(renodx::mods::swapchain::OnPresent);
+  reshade::register_event<reshade::addon_event::present>(renodx::mods::swapchain::OnPresent);
+}
+
+inline bool HasCompanion(const std::filesystem::path& folder) {
+  std::error_code error;
+  return GetModuleHandleW(L"wwmi_dx12.addon64") != nullptr || std::filesystem::exists(folder / L"wwmi_dx12.addon64", error);
 }
 
 inline void DrawStatus(reshade::api::effect_runtime*) {
@@ -221,6 +256,7 @@ inline bool Attach(HMODULE module, renodx::mods::shader::CustomShaders& shaders,
   GetModuleFileNameW(module, path, MAX_PATH);
   const auto folder = std::filesystem::path(path).parent_path();
   session.folder = folder / "wuwa-hdr-unknown";
+  session.companion = HasCompanion(folder);
   session.active = session.state == State::READY;
   session.settled = session.state == State::BLOCKED && !session.save;
   session.attached = true;
@@ -234,10 +270,15 @@ inline bool Attach(HMODULE module, renodx::mods::shader::CustomShaders& shaders,
       if (named->role == Role::LUT) shader.on_draw = [](reshade::api::command_list*) { return session.drawn |= Drawn::TABLE, true; };
       if (named->role == Role::OUTPUT) shader.on_draw = [](reshade::api::command_list*) { return session.drawn |= Drawn::FINAL, true; };
     }
+    if (session.companion) {
+      reshade::register_event<reshade::addon_event::init_swapchain>(OnInitSwapchain);
+      // Those replacements only fade the interface, and would undo wwmi-dx12's own cut of the UID.
+      std::erase_if(shaders, [](const auto& shader) { const auto* named = Find(shader.first); return named != nullptr && named->role == Role::UI; });
+    }
   } else {
     reshade::register_overlay("Mira HDR", DrawStatus);
   }
-  Log(reshade::log::level::info, std::format("game {}, {}.", session.game, session.active ? "HDR on" : session.state == State::BLOCKED ? "not supported, the picture stays as it is" : "looking for its shaders, the picture stays as it is"));
+  Log(reshade::log::level::info, std::format("game {}, {}.", session.game, session.active ? session.companion ? "HDR on, next to wwmi-dx12" : "HDR on" : session.state == State::BLOCKED ? "not supported, the picture stays as it is" : "looking for its shaders, the picture stays as it is"));
   return session.active;
 }
 
@@ -249,11 +290,15 @@ inline bool Detach() {
   reshade::unregister_event<reshade::addon_event::create_pipeline>(OnCreatePipeline);
   if (session.active) {
     reshade::unregister_event<reshade::addon_event::present>(OnPresent);
+    if (session.companion) reshade::unregister_event<reshade::addon_event::init_swapchain>(OnInitSwapchain);
   } else {
     reshade::unregister_overlay("Mira HDR", DrawStatus);
   }
   return !session.active;
 }
+
+// Whether the frame must stay in one swap chain buffer, in scRGB, for another add-on to draw into it.
+inline bool SharesBackBuffer() { return session.companion; }
 
 }  // namespace mira::wuwa
 
@@ -263,6 +308,7 @@ inline bool Detach() {
 namespace mira::wuwa {
 inline bool Attach(HMODULE, renodx::mods::shader::CustomShaders&, float*) { return true; }
 inline bool Detach() { return false; }
+inline bool SharesBackBuffer() { return false; }
 }  // namespace mira::wuwa
 
 #endif

@@ -1185,7 +1185,7 @@ void AddAdvancedSettings() {
     auto* swapchain_setting = new renodx::utils::settings::Setting{
         .key = "Upgrade_SwapChainCompatibility",
         .value_type = renodx::utils::settings::SettingValueType::INTEGER,
-        .default_value = 0.f,
+        .default_value = mira::wuwa::SharesBackBuffer() ? 1.f : 0.f,
         .label = "Swap Chain Compatibility Mode",
         .section = "Resource Upgrades",
         .tooltip = "Enhances support for third-party addons to read the swap chain.",
@@ -1205,7 +1205,7 @@ void AddAdvancedSettings() {
         .key = "Upgrade_UseSCRGB",
         .binding = &shader_injection.processing_use_scrgb,
         .value_type = renodx::utils::settings::SettingValueType::INTEGER,
-        .default_value = 0.f,
+        .default_value = mira::wuwa::SharesBackBuffer() ? 1.f : 0.f,
         .label = "Swap Chain Format",
         .section = "Resource Upgrades",
         .tooltip = "Selects use of HDR10 or scRGB swapchain.",

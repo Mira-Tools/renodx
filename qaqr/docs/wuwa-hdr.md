@@ -60,6 +60,19 @@ Lines of `ReShade.log` starting with `Mira HDR:`
   the game changed. Its bytecode is what a new replacement has to be written from.
 - `the game draws a final pass that is not known` and `no known final pass was drawn`: step 3 above.
 
+## Next to wwmi-dx12
+
+Both add-ons sit in one ReShade. If `wwmi_dx12.addon64` is loaded or lies beside this add-on:
+
+- the swap chain defaults to scRGB in compatibility mode. At present the finished frame is put into the back buffer
+  first, then wwmi-dx12 draws on it, then the frame is turned into HDR. The menus mods draw there get the brightness
+  of the game's interface. It costs two full-screen copies a frame. A saved `Upgrade_UseSCRGB` or
+  `Upgrade_SwapChainCompatibility` wins over the default; without them those menus are not in the picture;
+- the interface replacements are left out, because they would replace the text shader wwmi-dx12 cuts the UID from.
+
+What a mod draws on the back buffer in the middle of a frame (`bb` in a section that runs at a draw) is not in the
+picture: the game's own drawing goes to RenoDX's copy, and that is what ends up on the screen.
+
 ## Tests
 
 `qaqr/tests/wuwa_shape.cjs` rebuilds the game's shaders from the decompiled sources with the replacement's edits
