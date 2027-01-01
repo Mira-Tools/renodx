@@ -1061,6 +1061,14 @@ void OnInitSwapchain(reshade::api::swapchain* swapchain, bool resize) {
   }
 }
 
+// ReShade unloads add-ons after the last device is gone, so what was made with it cannot wait until then.
+void OnDestroyDevice(reshade::api::device* device) {
+  if (device == nullptr || device != g_device) return;
+  DestroyHansResources(device, g_hans_resources);
+  DestroyVideoPostResources(device, g_video_post_resources);
+  g_device = nullptr;
+}
+
 float g_dump_shaders = 0;
 
 std::unordered_set<uint32_t> g_dumped_shaders = {};
@@ -1334,6 +1342,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       renodx::utils::random::Use(fdw_reason);
 
       reshade::register_event<reshade::addon_event::init_swapchain>(OnInitSwapchain);
+      reshade::register_event<reshade::addon_event::destroy_device>(OnDestroyDevice);
 
       renodx::mods::shader::on_create_pipeline_layout = [](auto, auto params) {
         return (params.size() < 20);
@@ -1417,9 +1426,9 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       renodx::utils::swapchain::Use(fdw_reason);
       renodx::utils::resource::Use(fdw_reason);
       renodx::utils::state::Use(fdw_reason);
-      DestroyHansResources(g_device, g_hans_resources);
-      DestroyVideoPostResources(g_device, g_video_post_resources);
+      OnDestroyDevice(g_device);
       reshade::unregister_event<reshade::addon_event::init_swapchain>(OnInitSwapchain);
+      reshade::unregister_event<reshade::addon_event::destroy_device>(OnDestroyDevice);
       reshade::unregister_event<reshade::addon_event::draw>(OnDrawForLUTDump);
       reshade::unregister_event<reshade::addon_event::present>(OnPresent);
 
