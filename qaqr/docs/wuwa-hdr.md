@@ -9,7 +9,7 @@ its shaders again after a game update, and it leaves the picture alone until it 
   DirectX 11 the add-on loads, says so in the log and changes nothing.
 - A ReShade with full add-on support whose API version is not older than the one of `external/reshade`. The package
   holds only the add-on and licenses; the manager installs ReShade.
-- HDR switched on in Windows, and the game's own HDR off.
+- HDR switched on in Windows. The add-on does not check it.
 
 ## Finding the shaders
 
@@ -77,4 +77,5 @@ picture: the game's own drawing goes to RenoDX's copy, and that is what ends up 
 
 `qaqr/tests/wuwa_shape.cjs` rebuilds the game's shaders from the decompiled sources with the replacement's edits
 undone, also with a longer `View` buffer and with a second compiler, and checks what each is taken for.
-It does not need the game.
+`qaqr/tests/wuwa_smoke.cjs` runs the built add-on in ReShade inside a small program on a hidden desktop and compares
+the presented pictures, with both DirectX versions and both swap chain modes. Neither needs the game.
